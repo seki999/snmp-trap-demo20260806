@@ -1,0 +1,11 @@
+spring:
+  datasource:
+    # 単体環境では外部 Oracle を要求せず、アプリ内経路だけを H2 で検証する。
+    url: jdbc:h2:mem:traptest;MODE=Oracle;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+

@@ -1,0 +1,59 @@
+services:
+  oracle-db:
+    image: gvenzl/oracle-free:23-slim-faststart
+    environment:
+      # デモ専用の固定資格情報。本番環境ではシークレット管理に置き換える。
+      ORACLE_PASSWORD: snmppassword
+      APP_USER: snmpuser
+      APP_USER_PASSWORD: snmppassword
+    ports:
+      - "1521:1521"
+    volumes:
+      - oracle-data:/opt/oracle/oradata
+    healthcheck:
+      test: ["CMD", "healthcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  monitoring-app:
+    build: ./monitoring-app
+    environment:
+      # Compose 内ではサービス名で Oracle に接続する。
+      SPRING_DATASOURCE_URL: jdbc:oracle:thin:@//oracle-db:1521/FREEPDB1
+      SPRING_DATASOURCE_USERNAME: snmpuser
+      SPRING_DATASOURCE_PASSWORD: snmppassword
+    ports:
+      - "8080:8080"
+    depends_on:
+      oracle-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/traps"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  snmptrapd:
+    build: ./trap-receiver
+    ports:
+      - "162:162/udp"
+    depends_on:
+      monitoring-app:
+        condition: service_healthy
+
+  iot-simulator:
+    build: ./iot-simulator
+    profiles: ["tools"]
+    environment:
+      # 送信先は同じ Compose ネットワーク上の snmptrapd とする。
+      SNMP_HOST: snmptrapd
+      SNMP_PORT: "162"
+      SNMP_COMMUNITY: public
+    depends_on:
+      - snmptrapd
+
+volumes:
+  oracle-data:
+

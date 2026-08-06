@@ -1,0 +1,16 @@
+spring:
+  datasource:
+    # Compose の環境変数で上書きし、ローカル実行時にも同じ初期値を使用する。
+    url: ${SPRING_DATASOURCE_URL:jdbc:oracle:thin:@//localhost:1521/FREEPDB1}
+    username: ${SPRING_DATASOURCE_USERNAME:snmpuser}
+    password: ${SPRING_DATASOURCE_PASSWORD:snmppassword}
+    driver-class-name: oracle.jdbc.OracleDriver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+  thymeleaf:
+    cache: false
+server:
+  port: 8080
+

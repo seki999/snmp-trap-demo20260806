@@ -1,0 +1,84 @@
+# SNMP Trap Demo
+
+Java 21 の IoT Simulator が SNMP v2c Trap を送信し、`snmptrapd` が JSON に変換して Spring Boot へ転送します。Spring Boot は Oracle Database Free に保存し、Thymeleaf の一覧画面に表示します。
+
+## アーキテクチャ
+
+```mermaid
+flowchart LR
+  S[Java IoT Simulator] -->|SNMP v2c Trap<br/>UDP 162| T[snmptrapd]
+  T -->|HTTP POST / JSON<br/>8080| A[Spring Boot]
+  A -->|JDBC<br/>1521| O[(Oracle FREEPDB1)]
+  U[Browser] -->|HTTP GET /traps| A
+```
+
+## 前提条件
+
+- Docker Desktop または Docker Engine
+- Docker Compose v2
+- ホストの UDP 162、TCP 8080、TCP 1521 が未使用であること
+- 初回ビルド時にコンテナイメージと Maven 依存関係を取得できること
+
+## 最短の起動手順
+
+プロジェクトルートで実行します。Oracle の初回起動には数分かかる場合があります。
+
+```bash
+docker compose up -d --build
+docker compose run --rm iot-simulator temperature-high
+```
+
+ブラウザーで <http://localhost:8080/traps> を開き、`TEMPERATURE_HIGH` の行を確認します。
+
+## Trap の送信例
+
+```bash
+docker compose run --rm iot-simulator normal
+docker compose run --rm iot-simulator temperature-high
+docker compose run --rm iot-simulator device-error
+```
+
+送信先は `SNMP_HOST`、`SNMP_PORT`、`SNMP_COMMUNITY` で変更できます。Compose の初期値は `snmptrapd`、`162`、`public` です。
+
+## ログ確認
+
+```bash
+docker compose logs oracle-db
+docker compose logs monitoring-app
+docker compose logs snmptrapd
+docker compose logs -f monitoring-app snmptrapd
+```
+
+## 停止とデータ削除
+
+```bash
+docker compose down
+```
+
+Oracle の保存データも削除する場合だけ、次を実行します。
+
+```bash
+docker compose down -v
+```
+
+## ディレクトリ構成
+
+```text
+snmp-trap-demo/
+├── docker-compose.yml
+├── README.md
+├── docs/                  日本語設計書・手順書
+├── iot-simulator/         SNMP4J 送信コンソール
+├── trap-receiver/         snmptrapd と JSON 転送スクリプト
+└── monitoring-app/        REST API・JPA・Thymeleaf
+```
+
+詳細は [基本設計書](docs/基本設計書.md)、[詳細設計書](docs/詳細設計書.md)、[環境構築手順書](docs/環境構築手順書.md)、[操作手順書](docs/操作手順書.md)、[テスト仕様書](docs/テスト仕様書.md) を参照してください。
+
+## 制約事項
+
+- SNMP v2c のデモであり、Community `public` は暗号化も強い認証も提供しません。
+- 資格情報はローカルデモ専用の固定値です。本番では Docker Secrets 等へ置き換えてください。
+- SNMPv3、Inform、認証・認可、MIB 管理、再送キュー、複数ノード構成は対象外です。
+- Trap は UDP のため、Simulator の「送信成功」は受信・保存の保証ではありません。各コンテナのログと画面で確認します。
+
