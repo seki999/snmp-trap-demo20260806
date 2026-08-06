@@ -12,6 +12,22 @@ flowchart LR
   U[Browser] -->|HTTP GET /traps| A
 ```
 
+## 実行結果
+
+以下は Docker Compose 上で実際に Trap を送信し、Oracle に保存した後の画面です。
+
+### 1. NORMAL Trap
+
+![NORMAL Trap の保存・表示結果](docs/images/01-normal-trap.jpg)
+
+### 2. TEMPERATURE_HIGH Trap
+
+![TEMPERATURE_HIGH Trap の保存・表示結果](docs/images/02-temperature-high-trap.jpg)
+
+### 3. DEVICE_ERROR Trap
+
+![DEVICE_ERROR Trap の保存・表示結果](docs/images/03-device-error-trap.jpg)
+
 ## 前提条件
 
 - Docker Desktop または Docker Engine
@@ -81,4 +97,3 @@ snmp-trap-demo/
 - 資格情報はローカルデモ専用の固定値です。本番では Docker Secrets 等へ置き換えてください。
 - SNMPv3、Inform、認証・認可、MIB 管理、再送キュー、複数ノード構成は対象外です。
 - Trap は UDP のため、Simulator の「送信成功」は受信・保存の保証ではありません。各コンテナのログと画面で確認します。
-
