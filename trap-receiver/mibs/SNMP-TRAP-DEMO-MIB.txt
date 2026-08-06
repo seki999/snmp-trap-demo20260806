@@ -1,0 +1,24 @@
+SNMP-TRAP-DEMO-MIB DEFINITIONS ::= BEGIN
+
+-- Debian の最小 Net-SNMP イメージだけで検証できる自己完結型 OID 辞書。
+-- 完全な SMIv2 型定義と NOTIFICATION-TYPE は詳細設計書で管理する。
+
+snmpTrapDemoMib    OBJECT IDENTIFIER ::= { iso 3 6 1 4 1 99999 }
+demoNotifications  OBJECT IDENTIFIER ::= { snmpTrapDemoMib 0 }
+demoObjects        OBJECT IDENTIFIER ::= { snmpTrapDemoMib 1 }
+
+-- Variable Binding 辞書
+deviceId           OBJECT IDENTIFIER ::= { demoObjects 1 }
+deviceName         OBJECT IDENTIFIER ::= { demoObjects 2 }
+eventType          OBJECT IDENTIFIER ::= { demoObjects 3 }
+severity           OBJECT IDENTIFIER ::= { demoObjects 4 }
+temperature        OBJECT IDENTIFIER ::= { demoObjects 5 }
+eventMessage       OBJECT IDENTIFIER ::= { demoObjects 6 }
+eventTime          OBJECT IDENTIFIER ::= { demoObjects 7 }
+
+-- Trap 名辞書
+normalTrap          OBJECT IDENTIFIER ::= { demoNotifications 1 }
+temperatureHighTrap OBJECT IDENTIFIER ::= { demoNotifications 2 }
+deviceErrorTrap     OBJECT IDENTIFIER ::= { demoNotifications 3 }
+
+END

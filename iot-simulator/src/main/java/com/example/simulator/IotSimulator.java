@@ -68,7 +68,7 @@ public final class IotSimulator {
         PDU pdu = new PDU();
         pdu.setType(PDU.NOTIFICATION);
         pdu.add(new VariableBinding(SnmpConstants.sysUpTime, new TimeTicks(0)));
-        pdu.add(new VariableBinding(SnmpConstants.snmpTrapOID, new OID(ENTERPRISE + ".0.1")));
+        pdu.add(new VariableBinding(SnmpConstants.snmpTrapOID, new OID(trapOidFor(event.eventType()))));
         addText(pdu, 1, event.deviceId());
         addText(pdu, 2, event.deviceName());
         addText(pdu, 3, event.eventType());
@@ -87,6 +87,16 @@ public final class IotSimulator {
 
     private static void addText(PDU pdu, int field, String value) {
         pdu.add(new VariableBinding(new OID(ENTERPRISE + ".1." + field), new OctetString(value)));
+    }
+
+    /** イベント種別を MIB で定義した通知 OID に変換する。 */
+    static String trapOidFor(String eventType) {
+        return switch (eventType) {
+            case "NORMAL" -> ENTERPRISE + ".0.1";
+            case "TEMPERATURE_HIGH" -> ENTERPRISE + ".0.2";
+            case "DEVICE_ERROR" -> ENTERPRISE + ".0.3";
+            default -> throw new IllegalArgumentException("未対応のイベント種別: " + eventType);
+        };
     }
 
     private static String env(String name, String defaultValue) {
