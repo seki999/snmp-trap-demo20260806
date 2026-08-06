@@ -1,10 +1,11 @@
 package com.example.monitoring.service;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import org.mockito.ArgumentCaptor;
 
 import java.time.LocalDateTime;
 
@@ -21,14 +22,16 @@ class TrapServiceTest {
         TrapEventRepository repository = mock(TrapEventRepository.class);
         when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         TrapService service = new TrapService(repository);
-        TrapEventRequest request = new TrapEventRequest("1.3.6.1.4.1.99999.0.1", "normalTrap",
+        TrapEventRequest request = new TrapEventRequest("11111111-1111-1111-1111-111111111111", "receiver-a",
+                "1.3.6.1.4.1.99999.0.1", "normalTrap",
                 "iot-001", "Sensor", "NORMAL", "INFO", 24.5,
                 "ok", LocalDateTime.of(2026, 8, 6, 13, 0));
 
-        TrapEvent saved = service.save(request);
+        boolean created = service.save(request);
 
-        assertEquals("NORMAL", saved.getEventType());
-        assertEquals("normalTrap", saved.getTrapName());
-        verify(repository).save(any(TrapEvent.class));
+        assertTrue(created);
+        ArgumentCaptor<TrapEvent> captor = ArgumentCaptor.forClass(TrapEvent.class);
+        verify(repository).save(captor.capture());
+        assertTrue(captor.getValue().getEventId().startsWith("11111111"));
     }
 }

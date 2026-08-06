@@ -1,20 +1,30 @@
-# SNMP Trap Demo
+# SNMP Trap Production Platform
 
-Java 21 の IoT Simulator が SNMP v2c Trap を送信し、`snmptrapd` が JSON に変換して Spring Boot へ転送します。Spring Boot は Oracle Database Free に保存し、Thymeleaf の一覧画面に表示します。
+Java 21 / SNMP4J、Net-SNMP `snmptrapd`、Spring Boot、Oracle Database を使用した、本番配備を前提とする SNMP Trap 受信基盤です。SNMPv3 `authPriv` Trap/Inform、OID・Variable Binding（VB）変換、Trap名変換、API/画面認証、重複排除、永続再送キュー、複数受信・アプリノードを実装しています。
 
-## アーキテクチャ
+## 実装アーキテクチャ
 
 ```mermaid
 flowchart LR
-  S[Java IoT Simulator] -->|SNMP v2c Trap<br/>UDP 162| T[snmptrapd]
-  T -->|HTTP POST / JSON<br/>8080| A[Spring Boot]
-  A -->|JDBC<br/>1521| O[(Oracle FREEPDB1)]
-  U[Browser] -->|HTTP GET /traps| A
+  D["監視対象 / Java Simulator"] -->|"SNMPv3 authPriv Inform UDP 162"| G["UDP Gateway\nconsistent hash"]
+  G --> R1["snmptrapd receiver-a"]
+  G --> R2["snmptrapd receiver-b"]
+  R1 -->|"OID/VB/Trap名変換"| Q[("共有永続再送キュー")]
+  R2 -->|"OID/VB/Trap名変換"| Q
+  R1 -->|"Bearer Token / JSON"| H["HTTP Gateway"]
+  R2 -->|"Bearer Token / JSON"| H
+  H --> A1["Spring Boot A"]
+  H --> A2["Spring Boot B"]
+  A1 --> O[("Oracle FREEPDB1")]
+  A2 --> O
+  U["運用ブラウザー"] -->|"Basic Auth + HTTPS in production"| H
 ```
+
+SNMPv3 discovery と後続 Inform は同じ authoritative Engine ID に到達する必要があるため、UDP Gateway は送信元 IP/port の consistent hash を使用します。Inform の応答後に API が停止した場合は JSON を共有 Volume へ原子的に保存し、復旧後にワーカーが再送します。`eventId` の Oracle 一意制約により再送は冪等です。
 
 ## 実行結果
 
-以下は Docker Compose 上で実際に Trap を送信し、Oracle に保存した後の画面です。
+以下の3枚は Docker 上で通知を受信し、Oracle に保存して一覧表示した結果です。
 
 ### 1. NORMAL Trap
 
@@ -28,100 +38,151 @@ flowchart LR
 
 ![DEVICE_ERROR Trap の保存・表示結果](docs/images/03-device-error-trap.png)
 
-## 前提条件
+## セキュリティ実装
 
-- Docker Desktop または Docker Engine
-- Docker Compose v2
-- ホストの UDP 162、TCP 8080、TCP 1521 が未使用であること
-- 初回ビルド時にコンテナイメージと Maven 依存関係を取得できること
+| 境界 | 実装 |
+|---|---|
+| SNMP | v3、security level `authPriv`、SHA-256 authentication、AES-128 privacy |
+| Trap API | `Authorization: Bearer`、固定時間比較、未認証は401 |
+| Web画面 | Spring Security Basic Auth、BCrypt cost 12 |
+| Secret | config tree / Docker Secrets。値を環境変数・Git・イメージへ格納しない |
+| Container | 非root、read-only root filesystem、capability全削除、no-new-privileges |
+| Database | Oracleポートをホスト非公開、Flyway migration、資格情報ファイル読込 |
+| Web公開 | Kubernetes Ingress TLS。HTTPのCompose公開はローカル検証用 |
 
-## 最短の起動手順
+SNMP v2c と Community `public` は受け付けません。Simulator も `SNMP_VERSION=3` 以外を拒否します。
 
-プロジェクトルートで実行します。Oracle の初回起動には数分かかる場合があります。
+## Docker Compose 起動
 
-```bash
+前提は Docker Desktop / Docker Engine と Docker Compose v2、空きポート TCP 8080・UDP 162 です。Oracle はコンテナネットワーク内だけで公開されます。
+
+PowerShell:
+
+```powershell
+.\scripts\generate-secrets.ps1
 docker compose up -d --build
-docker compose run --rm iot-simulator temperature-high
+docker compose --profile tools run --rm iot-simulator temperature-high
 ```
 
-ブラウザーで <http://localhost:8080/traps> を開き、`TEMPERATURE_HIGH` の行を確認します。
-
-## Trap の送信例
+Ubuntu Bash:
 
 ```bash
-docker compose run --rm iot-simulator normal
-docker compose run --rm iot-simulator temperature-high
-docker compose run --rm iot-simulator device-error
+./scripts/generate-secrets.sh
+docker compose up -d --build
+docker compose --profile tools run --rm iot-simulator temperature-high
 ```
 
-送信先は `SNMP_HOST`、`SNMP_PORT`、`SNMP_COMMUNITY` で変更できます。Compose の初期値は `snmptrapd`、`162`、`public` です。
+画面は <http://localhost:8080/> です。ユーザー名は `trap-viewer`、パスワードはローカル検証時のみ `runtime-secrets/web_viewer_password` から確認します。資格情報ファイルの内容をログやチケットへ貼り付けないでください。
 
-## MIB・変換辞書と Trap 名変換
+## 通知の送信
 
-[SNMP-TRAP-DEMO-MIB.txt](trap-receiver/mibs/SNMP-TRAP-DEMO-MIB.txt) をコンテナ内の `/usr/share/snmp/mibs` に配置し、通知 OID と Trap 名を管理します。
+```bash
+docker compose --profile tools run --rm iot-simulator normal
+docker compose --profile tools run --rm iot-simulator temperature-high
+docker compose --profile tools run --rm iot-simulator device-error
+```
 
-実行時の変換規則は次の2ファイルに分離しています。
+Simulator の既定は Inform です。成功条件は UDP 書込みではなく、SNMP `RESPONSE`、`errorStatus=noError` です。`REPORT`（unknown user、wrong digest、decrypt error）を成功扱いしません。Trap方式へ切り替える場合は `SNMP_NOTIFICATION_TYPE=trap` を指定できますが、Trap自体に配送確認はないため、受信ログ・キュー・DBの eventId を追跡します。
 
-- [trap-definitions.tsv](trap-receiver/dictionary/trap-definitions.tsv): 通知 OID → Trap 名、`eventType`、`severity`
-- [varbind-definitions.tsv](trap-receiver/dictionary/varbind-definitions.tsv): VB OID → MIB シンボル、JSON 項目、必須・型・最大長
+## OID / VB / Trap名変換
 
-イメージ作成時に [validate-dictionary.sh](trap-receiver/scripts/validate-dictionary.sh) が形式、重複および全項目の MIB/OID 整合性を検証します。変換後の `trapOid` と `trapName` は JSON、Oracle、一覧画面まで保持されます。
+SMIv2モジュール [SNMP-TRAP-PRODUCTION-MIB.txt](trap-receiver/mibs/SNMP-TRAP-PRODUCTION-MIB.txt) は `MODULE-IDENTITY`、`OBJECT-TYPE`、`NOTIFICATION-TYPE`、compliance/group定義を持ちます。依存する IETF `SNMPv2-SMI`、`SNMPv2-TC`、`SNMPv2-CONF` を版固定し、[manifest.sha256](trap-receiver/mibs/manifest.sha256) で検証します。
 
-| イベント | 通知 OID | Trap 名 |
+| 辞書 | 役割 |
+|---|---|
+| [trap-definitions.tsv](trap-receiver/dictionary/trap-definitions.tsv) | 通知OID → Trap名、eventType、severity |
+| [varbind-definitions.tsv](trap-receiver/dictionary/varbind-definitions.tsv) | VB OID → JSON項目、必須、型、最大長 |
+
+| Event | Notification OID | Trap名 |
 |---|---|---|
 | NORMAL | `1.3.6.1.4.1.99999.0.1` | `normalTrap` |
 | TEMPERATURE_HIGH | `1.3.6.1.4.1.99999.0.2` | `temperatureHighTrap` |
 | DEVICE_ERROR | `1.3.6.1.4.1.99999.0.3` | `deviceErrorTrap` |
 
-辞書の名前解決は次のコマンドで確認できます。
+イメージビルド時に次を失敗条件として検査します。
+
+- MIB SHA-256 不一致
+- SMIv2依存解決失敗
+- Trap/VB OID、symbol、JSON field の重複
+- 辞書とMIBのOID不一致
+- required/type/maxLengthの不正
+
+vendor MIB は `trap-receiver/mibs/vendor/` または本番KubernetesのRWX Volumeへ配置します。取得元、ライセンス、版、依存、ハッシュを台帳化し、複数vendor依存を解決後に配布します。処理規則を増やす場合はMIBだけでなく辞書・DTO検証・migration・testを同一リリースで更新します。
+
+## 永続再送と重複排除
+
+`forward-trap.sh` はAPIの非2xx・接続失敗時に `<eventId>.json` を一時ファイルから共有キューへ `mv` します。2つの `retry-queue.sh` は同じファイルを原子的にclaimし、成功時だけ削除します。APIは重複eventIdを200で受理し、Oracleにもunique constraintがあります。
 
 ```bash
-docker compose run --rm --no-deps --entrypoint snmptranslate snmptrapd \
-  -M /usr/share/snmp/mibs -m SNMP-TRAP-DEMO-MIB \
-  -On SNMP-TRAP-DEMO-MIB::deviceErrorTrap
+docker compose exec trap-receiver-a sh -c "find /var/spool/snmp-trap-demo/queue -name '*.json' | wc -l"
+docker compose logs -f trap-receiver-a trap-receiver-b monitoring-app-a monitoring-app-b
 ```
 
-辞書管理方式、MIB 配置、VB 変換、未知 OID および不整合時の処理は [Net-SNMP 辞書・変換設計書](docs/Net-SNMP辞書・変換設計書.md) と [詳細設計書](docs/詳細設計書.md#8-辞書管理方式) に記載しています。
+## Database migration
 
-## ログ確認
+Hibernateによる自動DDL更新は使用しません。Flywayが V1 で基礎テーブルを作成し、V2で `eventId` と `receiverNode` を追加します。旧版データが存在する場合も削除せず、決定的なlegacy eventIdを回填してから非空・一意制約を設定します。アプリ起動時は `ddl-auto=validate` でschema driftを検出します。
+
+既存OracleデータVolumeのアプリ資格情報をSecretへ移行する場合:
 
 ```bash
-docker compose logs oracle-db
-docker compose logs monitoring-app
-docker compose logs snmptrapd
-docker compose logs -f monitoring-app snmptrapd
+docker cp scripts/rotate-oracle-app-password.sh <oracle-container>:/tmp/rotate-oracle-app-password.sh
+docker exec --user oracle <oracle-container> sh /tmp/rotate-oracle-app-password.sh
 ```
 
-## 停止とデータ削除
+## Kubernetes 本番配置
+
+[production.yaml](deploy/kubernetes/production.yaml) は次を含みます。
+
+- monitoring-app Deployment 2 replicas + HPA
+- trap-receiver StatefulSet 2 replicas + Pod固有USM PVC
+- RWX再送キュー / vendor MIB PVC
+- UDP LoadBalancer + ClientIP affinity
+- HTTPS Ingress、readiness/liveness、resource limit、NetworkPolicy
+
+適用前にイメージregistry、DNS、TLS Secret、外部Oracle、StorageClass、送信元CIDR、LoadBalancer annotationを環境値へ置換します。詳細は [Kubernetes 本番配置手順](deploy/kubernetes/README.md) を参照してください。これは環境固有値を含まない配備テンプレートであり、この作業では実クラスタへの適用は行っていません。
+
+## 検証コマンド
+
+```bash
+docker compose config --quiet
+docker compose build
+docker compose up -d
+docker compose ps
+docker compose --profile tools run --rm iot-simulator normal
+```
+
+Java test は Maven 導入済み環境、または Mavenコンテナで実行します。
+
+```bash
+docker run --rm -v "$PWD/monitoring-app:/workspace" -w /workspace \
+  maven:3.9.11-eclipse-temurin-21-alpine mvn test
+```
+
+## 停止
 
 ```bash
 docker compose down
 ```
 
-Oracle の保存データも削除する場合だけ、次を実行します。
+`docker compose down -v` はOracleデータ、USM状態、未送信キューを削除します。本番データや障害調査中のキューに対して実行しないでください。
 
-```bash
-docker compose down -v
-```
+## 文書
 
-## ディレクトリ構成
+- [基本設計書](docs/基本設計書.md)
+- [詳細設計書](docs/詳細設計書.md)
+- [Net-SNMP辞書・変換設計書](docs/Net-SNMP辞書・変換設計書.md)
+- [本番運用設計書](docs/本番運用設計書.md)
+- [環境構築手順書](docs/環境構築手順書.md)
+- [操作手順書](docs/操作手順書.md)
+- [テスト仕様書](docs/テスト仕様書.md)
 
-```text
-snmp-trap-demo/
-├── docker-compose.yml
-├── README.md
-├── docs/                  日本語設計書・手順書
-├── iot-simulator/         SNMP4J 送信コンソール
-├── trap-receiver/         snmptrapd、MIB、Trap/VB辞書、検証・JSON転送スクリプト
-└── monitoring-app/        REST API・JPA・Thymeleaf
-```
+## 本番適用時に必ず決定する環境固有事項
 
-詳細は [基本設計書](docs/基本設計書.md)、[詳細設計書](docs/詳細設計書.md)、[Net-SNMP 辞書・変換設計書](docs/Net-SNMP辞書・変換設計書.md)、[環境構築手順書](docs/環境構築手順書.md)、[操作手順書](docs/操作手順書.md)、[テスト仕様書](docs/テスト仕様書.md) を参照してください。
+実装済み機能とは別に、配備先ごとに次を決定・承認します。
 
-## 制約事項
-
-- SNMP v2c のデモであり、Community `public` は暗号化も強い認証も提供しません。
-- 資格情報はローカルデモ専用の固定値です。本番では Docker Secrets 等へ置き換えてください。
-- プロジェクト固有の自己完結型 MIB と Trap/VB 変換辞書をイメージ内で版管理します。完全な SMIv2 標準 MIB 依存、外部 MIB 配布基盤、動的差し替え、複数ベンダー MIB の依存解決は対象外です。
-- SNMPv3、Inform、認証・認可、再送キュー、複数ノード構成は対象外です。
-- Trap は UDP のため、Simulator の「送信成功」は受信・保存の保証ではありません。各コンテナのログと画面で確認します。
+- Enterprise OID `99999` を実割当OIDへ置換すること
+- vendor MIBの再配布権、脆弱性検査、SBOM、イメージ署名
+- UDP 162送信元CIDR、FW/NLB、NAT配下のsession affinity検証
+- TLS証明書、Secret Manager、Oracle HA/backup/PITR、保存期間
+- キュー深度・遅延・Inform成功率・認証失敗のSLOと監視通知先
+- USM/API/Web/Oracle資格情報の無停止ローテーション手順と監査記録

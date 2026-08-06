@@ -1,0 +1,128 @@
+SNMP-TRAP-PRODUCTION-MIB DEFINITIONS ::= BEGIN
+
+IMPORTS
+    MODULE-IDENTITY, OBJECT-TYPE, NOTIFICATION-TYPE, enterprises
+        FROM SNMPv2-SMI
+    DisplayString
+        FROM SNMPv2-TC
+    MODULE-COMPLIANCE, OBJECT-GROUP, NOTIFICATION-GROUP
+        FROM SNMPv2-CONF;
+
+snmpTrapProductionMib MODULE-IDENTITY
+    LAST-UPDATED "202608060000Z"
+    ORGANIZATION "SNMP Trap Platform Operations"
+    CONTACT-INFO
+        "運用責任者が管理する連絡先台帳を参照すること。"
+    DESCRIPTION
+        "SNMPv3 Trap/Inform で IoT イベントを通知するための正式な
+         SMIv2 MIB モジュール。既存 OID の意味と型は変更しない。"
+    REVISION "202608060000Z"
+    DESCRIPTION
+        "SNMPv3、Inform、イベント一意キーおよび適合性定義を追加した初版。"
+    ::= { enterprises 99999 }
+
+demoNotifications OBJECT IDENTIFIER ::= { snmpTrapProductionMib 0 }
+demoObjects       OBJECT IDENTIFIER ::= { snmpTrapProductionMib 1 }
+demoConformance   OBJECT IDENTIFIER ::= { snmpTrapProductionMib 2 }
+
+deviceId OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (1..64))
+    MAX-ACCESS  accessible-for-notify
+    STATUS      current
+    DESCRIPTION "送信機器を一意に識別する管理 ID。"
+    ::= { demoObjects 1 }
+
+deviceName OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (1..128))
+    MAX-ACCESS  accessible-for-notify
+    STATUS      current
+    DESCRIPTION "運用画面に表示する機器名称。"
+    ::= { demoObjects 2 }
+
+eventType OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (1..64))
+    MAX-ACCESS  accessible-for-notify
+    STATUS      current
+    DESCRIPTION "通知 OID と一対一で対応する業務イベント種別。"
+    ::= { demoObjects 3 }
+
+severity OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (1..32))
+    MAX-ACCESS  accessible-for-notify
+    STATUS      current
+    DESCRIPTION "INFO、WARNING または CRITICAL の重大度。"
+    ::= { demoObjects 4 }
+
+temperature OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (1..32))
+    MAX-ACCESS  accessible-for-notify
+    STATUS      current
+    DESCRIPTION "摂氏温度を10進数文字列で表した値。"
+    ::= { demoObjects 5 }
+
+eventMessage OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (1..512))
+    MAX-ACCESS  accessible-for-notify
+    STATUS      current
+    DESCRIPTION "イベント内容を説明するメッセージ。"
+    ::= { demoObjects 6 }
+
+eventTime OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (19..64))
+    MAX-ACCESS  accessible-for-notify
+    STATUS      current
+    DESCRIPTION "送信側でイベントが発生した ISO-8601 日時。"
+    ::= { demoObjects 7 }
+
+eventId OBJECT-TYPE
+    SYNTAX      DisplayString (SIZE (36))
+    MAX-ACCESS  accessible-for-notify
+    STATUS      current
+    DESCRIPTION "再送および複数ノード間で重複排除する UUID。"
+    ::= { demoObjects 8 }
+
+normalTrap NOTIFICATION-TYPE
+    OBJECTS { deviceId, deviceName, eventType, severity, temperature,
+              eventMessage, eventTime, eventId }
+    STATUS  current
+    DESCRIPTION "機器が正常に稼働していることを通知する。"
+    ::= { demoNotifications 1 }
+
+temperatureHighTrap NOTIFICATION-TYPE
+    OBJECTS { deviceId, deviceName, eventType, severity, temperature,
+              eventMessage, eventTime, eventId }
+    STATUS  current
+    DESCRIPTION "温度が運用しきい値を超過したことを通知する。"
+    ::= { demoNotifications 2 }
+
+deviceErrorTrap NOTIFICATION-TYPE
+    OBJECTS { deviceId, deviceName, eventType, severity, temperature,
+              eventMessage, eventTime, eventId }
+    STATUS  current
+    DESCRIPTION "機器または通信の異常を通知する。"
+    ::= { demoNotifications 3 }
+
+demoGroups OBJECT IDENTIFIER ::= { demoConformance 1 }
+demoCompliances OBJECT IDENTIFIER ::= { demoConformance 2 }
+
+demoObjectGroup OBJECT-GROUP
+    OBJECTS { deviceId, deviceName, eventType, severity, temperature,
+              eventMessage, eventTime, eventId }
+    STATUS  current
+    DESCRIPTION "全通知で使用するオブジェクトの集合。"
+    ::= { demoGroups 1 }
+
+demoNotificationGroup NOTIFICATION-GROUP
+    NOTIFICATIONS { normalTrap, temperatureHighTrap, deviceErrorTrap }
+    STATUS  current
+    DESCRIPTION "本モジュールが定義する通知の集合。"
+    ::= { demoGroups 2 }
+
+demoCompliance MODULE-COMPLIANCE
+    STATUS  current
+    DESCRIPTION "本 MIB に準拠する送信実装の必須要件。"
+    MODULE
+        MANDATORY-GROUPS { demoObjectGroup, demoNotificationGroup }
+    ::= { demoCompliances 1 }
+
+END

@@ -23,13 +23,18 @@ public class TrapService {
     }
 
     @Transactional
-    public TrapEvent save(TrapEventRequest request) {
-        TrapEvent event = new TrapEvent(request.trapOid(), request.trapName(), request.deviceId(), request.deviceName(), request.eventType(),
+    public boolean save(TrapEventRequest request) {
+        if (repository.existsByEventId(request.eventId())) {
+            log.info("重複 Trap を破棄: eventId={}, receiverNode={}", request.eventId(), request.receiverNode());
+            return false;
+        }
+        TrapEvent event = new TrapEvent(request.eventId(), request.receiverNode(), request.trapOid(), request.trapName(),
+                request.deviceId(), request.deviceName(), request.eventType(),
                 request.severity(), request.temperature(), request.message(), request.eventTime(), LocalDateTime.now());
-        TrapEvent saved = repository.save(event);
-        log.info("Trap の保存成功: trapName={}, deviceId={}, eventType={}",
-                request.trapName(), request.deviceId(), request.eventType());
-        return saved;
+        repository.save(event);
+        log.info("Trap の保存成功: eventId={}, receiverNode={}, trapName={}, deviceId={}, eventType={}",
+                request.eventId(), request.receiverNode(), request.trapName(), request.deviceId(), request.eventType());
+        return true;
     }
 
     @Transactional(readOnly = true)

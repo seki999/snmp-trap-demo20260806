@@ -1,0 +1,240 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: snmp-trap-platform
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: trap-retry-queue
+  namespace: snmp-trap-platform
+spec:
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: vendor-mibs
+  namespace: snmp-trap-platform
+spec:
+  accessModes: [ReadWriteMany]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: monitoring-app
+  namespace: snmp-trap-platform
+spec:
+  replicas: 2
+  strategy:
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels: {app: monitoring-app}
+  template:
+    metadata:
+      labels: {app: monitoring-app}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: monitoring-app
+          image: registry.example.invalid/snmp-trap-platform/monitoring-app:1.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {name: http, containerPort: 8080}
+          env:
+            - {name: SPRING_DATASOURCE_URL, valueFrom: {secretKeyRef: {name: snmp-trap-secrets, key: oracle_jdbc_url}}}
+            - {name: SPRING_DATASOURCE_USERNAME, valueFrom: {secretKeyRef: {name: snmp-trap-secrets, key: oracle_username}}}
+            - {name: TRAP_VIEWER_USERNAME, valueFrom: {secretKeyRef: {name: snmp-trap-secrets, key: viewer_username}}}
+          volumeMounts:
+            - {name: secrets, mountPath: /run/secrets, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+          readinessProbe:
+            httpGet: {path: /actuator/health/readiness, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /actuator/health/liveness, port: http}
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 250m, memory: 384Mi}
+            limits: {cpu: "1", memory: 768Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: secrets
+          secret:
+            secretName: snmp-trap-secrets
+            items:
+              - {key: oracle_app_password, path: oracle_app_password}
+              - {key: trap_api_token, path: trap_api_token}
+              - {key: web_viewer_password, path: web_viewer_password}
+        - name: tmp
+          emptyDir: {sizeLimit: 128Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: monitoring-app
+  namespace: snmp-trap-platform
+spec:
+  selector: {app: monitoring-app}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: monitoring-app
+  namespace: snmp-trap-platform
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: monitoring-app}
+  minReplicas: 2
+  maxReplicas: 6
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: 70}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: trap-receiver
+  namespace: snmp-trap-platform
+spec:
+  serviceName: trap-receiver-headless
+  replicas: 2
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels: {app: trap-receiver}
+  template:
+    metadata:
+      labels: {app: trap-receiver}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: trap-receiver
+          image: registry.example.invalid/snmp-trap-platform/trap-receiver:1.0.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {name: snmp, containerPort: 1162, protocol: UDP}
+          env:
+            - {name: TRAP_API_URL, value: http://monitoring-app:8080/api/traps}
+            - {name: SNMPV3_SECURITY_NAME, value: trap-ingest}
+            - {name: SNMP_TRAP_ENGINE_IDS, value: "0x80004fb8050102030405060708"}
+            - name: RECEIVER_NODE
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+          volumeMounts:
+            - {name: secrets, mountPath: /run/secrets, readOnly: true}
+            - {name: usm, mountPath: /var/lib/snmp}
+            - {name: retry-queue, mountPath: /var/spool/snmp-trap-demo}
+            - {name: vendor-mibs, mountPath: /opt/snmp/mibs/vendor, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: secrets
+          secret:
+            secretName: snmp-trap-secrets
+            items:
+              - {key: snmpv3_auth_passphrase, path: snmpv3_auth_passphrase}
+              - {key: snmpv3_priv_passphrase, path: snmpv3_priv_passphrase}
+              - {key: trap_api_token, path: trap_api_token}
+        - {name: retry-queue, persistentVolumeClaim: {claimName: trap-retry-queue}}
+        - {name: vendor-mibs, persistentVolumeClaim: {claimName: vendor-mibs}}
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+  volumeClaimTemplates:
+    - metadata: {name: usm}
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: {storage: 256Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: trap-receiver-headless
+  namespace: snmp-trap-platform
+spec:
+  clusterIP: None
+  selector: {app: trap-receiver}
+  ports:
+    - {name: snmp, port: 1162, targetPort: snmp, protocol: UDP}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: trap-receiver
+  namespace: snmp-trap-platform
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-type: nlb
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  sessionAffinity: ClientIP
+  selector: {app: trap-receiver}
+  ports:
+    - {name: snmp, port: 162, targetPort: snmp, protocol: UDP}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: monitoring-app
+  namespace: snmp-trap-platform
+  annotations:
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [snmp-traps.example.invalid]
+      secretName: monitoring-app-tls
+  rules:
+    - host: snmp-traps.example.invalid
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: {name: monitoring-app, port: {name: http}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: monitoring-app-ingress
+  namespace: snmp-trap-platform
+spec:
+  podSelector: {matchLabels: {app: monitoring-app}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: {matchLabels: {app: trap-receiver}}
+      ports:
+        - {port: 8080, protocol: TCP}
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ingress-nginx}}
+      ports:
+        - {port: 8080, protocol: TCP}

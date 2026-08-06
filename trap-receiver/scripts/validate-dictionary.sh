@@ -33,9 +33,9 @@ awk -F '|' '
   $1 !~ /^[0-9]+(\.[0-9]+)+$/ { printf "VB OID が不正です（行 %d）\n", NR > "/dev/stderr"; exit 1 }
   $2 !~ /^[A-Za-z][A-Za-z0-9]*$/ { printf "VB シンボルが不正です（行 %d）\n", NR > "/dev/stderr"; exit 1 }
   $3 !~ /^[A-Za-z][A-Za-z0-9]*$/ { printf "JSON 項目名が不正です（行 %d）\n", NR > "/dev/stderr"; exit 1 }
-  $3 !~ /^(deviceId|deviceName|eventType|severity|temperature|message|eventTime)$/ { printf "未実装の JSON 項目です（行 %d）: %s\n", NR, $3 > "/dev/stderr"; exit 1 }
+  $3 !~ /^(deviceId|deviceName|eventType|severity|temperature|message|eventTime|eventId)$/ { printf "未実装の JSON 項目です（行 %d）: %s\n", NR, $3 > "/dev/stderr"; exit 1 }
   $4 !~ /^(true|false)$/ { printf "required が不正です（行 %d）\n", NR > "/dev/stderr"; exit 1 }
-  $5 !~ /^(string|number|datetime)$/ { printf "valueType が不正です（行 %d）\n", NR > "/dev/stderr"; exit 1 }
+  $5 !~ /^(string|number|datetime|uuid)$/ { printf "valueType が不正です（行 %d）\n", NR > "/dev/stderr"; exit 1 }
   $6 !~ /^[1-9][0-9]*$/ { printf "maxLength が不正です（行 %d）\n", NR > "/dev/stderr"; exit 1 }
   seen_oid[$1]++ { printf "VB OID が重複しています: %s\n", $1 > "/dev/stderr"; exit 1 }
   seen_symbol[$2]++ { printf "VB シンボルが重複しています: %s\n", $2 > "/dev/stderr"; exit 1 }
@@ -47,7 +47,7 @@ awk -F '|' '
 # 辞書の OID と MIB を相互検証し、片方だけが更新されたイメージを作らせない。
 while IFS='|' read -r oid trap_name event_type severity; do
   case "$oid" in ''|'#'*) continue ;; esac
-  translated=$(snmptranslate -On "SNMP-TRAP-DEMO-MIB::$trap_name") \
+  translated=$(snmptranslate -On "SNMP-TRAP-PRODUCTION-MIB::$trap_name") \
     || fail "MIB に Trap 名がありません: $trap_name"
   [ "${translated#.}" = "${oid#.}" ] \
     || fail "Trap 定義と MIB の OID が不一致です: $trap_name ($oid / $translated)"
@@ -55,7 +55,7 @@ done < "$trap_dictionary"
 
 while IFS='|' read -r oid symbol json_field required value_type max_length; do
   case "$oid" in ''|'#'*) continue ;; esac
-  translated=$(snmptranslate -On "SNMP-TRAP-DEMO-MIB::$symbol") \
+  translated=$(snmptranslate -On "SNMP-TRAP-PRODUCTION-MIB::$symbol") \
     || fail "MIB に VB シンボルがありません: $symbol"
   [ "${translated#.}" = "${oid#.}" ] \
     || fail "VB 定義と MIB の OID が不一致です: $symbol ($oid / $translated)"

@@ -1,16 +1,39 @@
 spring:
+  config:
+    # Docker/Kubernetes Secret をファイルとして読み込み、環境変数へ平文を展開しない。
+    import: optional:configtree:/run/secrets/
   datasource:
-    # Compose の環境変数で上書きし、ローカル実行時にも同じ初期値を使用する。
-    url: ${SPRING_DATASOURCE_URL:jdbc:oracle:thin:@//localhost:1521/FREEPDB1}
-    username: ${SPRING_DATASOURCE_USERNAME:snmpuser}
-    password: ${SPRING_DATASOURCE_PASSWORD:snmppassword}
+    url: ${SPRING_DATASOURCE_URL}
+    username: ${SPRING_DATASOURCE_USERNAME}
+    password: ${oracle_app_password}
     driver-class-name: oracle.jdbc.OracleDriver
   jpa:
     hibernate:
-      ddl-auto: update
+      ddl-auto: validate
     open-in-view: false
+  flyway:
+    baseline-on-migrate: true
+    baseline-version: 1
+    validate-migration-naming: true
   thymeleaf:
-    cache: false
+    cache: true
+
 server:
   port: 8080
+  shutdown: graceful
 
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+app:
+  security:
+    trap-api-token: ${trap_api_token}
+    viewer-username: ${TRAP_VIEWER_USERNAME:trap-viewer}
+    viewer-password: ${web_viewer_password}

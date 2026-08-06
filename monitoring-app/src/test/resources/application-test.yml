@@ -8,4 +8,11 @@ spring:
   jpa:
     hibernate:
       ddl-auto: create-drop
+  flyway:
+    enabled: false
 
+app:
+  security:
+    trap-api-token: test-api-token-1234567890
+    viewer-username: test-viewer
+    viewer-password: test-viewer-password-123

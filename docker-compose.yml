@@ -1,13 +1,68 @@
+x-monitoring-app: &monitoring-app
+  build: ./monitoring-app
+  image: snmp-trap-platform-monitoring-app:local
+  restart: unless-stopped
+  read_only: true
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  tmpfs:
+    - /tmp
+  environment:
+    SPRING_DATASOURCE_URL: jdbc:oracle:thin:@//oracle-db:1521/FREEPDB1
+    SPRING_DATASOURCE_USERNAME: snmpuser
+  secrets:
+    - oracle_app_password
+    - trap_api_token
+    - web_viewer_password
+  expose:
+    - "8080"
+  depends_on:
+    oracle-db:
+      condition: service_healthy
+  healthcheck:
+    test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/actuator/health"]
+    interval: 10s
+    timeout: 5s
+    retries: 12
+
+x-trap-receiver: &trap-receiver
+  build: ./trap-receiver
+  image: snmp-trap-platform-trap-receiver:local
+  restart: unless-stopped
+  read_only: true
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  tmpfs:
+    - /tmp
+  environment:
+    TRAP_API_URL: http://gateway:8080/api/traps
+    SNMPV3_SECURITY_NAME: trap-ingest
+    SNMP_TRAP_ENGINE_IDS: 0x80004fb8050102030405060708
+  secrets:
+    - snmpv3_auth_passphrase
+    - snmpv3_priv_passphrase
+    - trap_api_token
+  expose:
+    - "1162/udp"
+  volumes:
+    - trap-retry-queue:/var/spool/snmp-trap-demo
+    - ./trap-receiver/mibs:/opt/snmp/mibs:ro
+
 services:
   oracle-db:
     image: gvenzl/oracle-free:23-slim-faststart
+    restart: unless-stopped
     environment:
-      # デモ専用の固定資格情報。本番環境ではシークレット管理に置き換える。
-      ORACLE_PASSWORD: snmppassword
+      ORACLE_PASSWORD_FILE: /run/secrets/oracle_password
       APP_USER: snmpuser
-      APP_USER_PASSWORD: snmppassword
-    ports:
-      - "1521:1521"
+      APP_USER_PASSWORD_FILE: /run/secrets/oracle_app_password
+    secrets:
+      - oracle_password
+      - oracle_app_password
     volumes:
       - oracle-data:/opt/oracle/oradata
     healthcheck:
@@ -17,43 +72,105 @@ services:
       retries: 30
       start_period: 30s
 
-  monitoring-app:
-    build: ./monitoring-app
+  monitoring-app-a:
+    <<: *monitoring-app
+
+  monitoring-app-b:
+    <<: *monitoring-app
+
+  trap-receiver-a:
+    <<: *trap-receiver
     environment:
-      # Compose 内ではサービス名で Oracle に接続する。
-      SPRING_DATASOURCE_URL: jdbc:oracle:thin:@//oracle-db:1521/FREEPDB1
-      SPRING_DATASOURCE_USERNAME: snmpuser
-      SPRING_DATASOURCE_PASSWORD: snmppassword
+      TRAP_API_URL: http://gateway:8080/api/traps
+      SNMPV3_SECURITY_NAME: trap-ingest
+      SNMP_TRAP_ENGINE_IDS: 0x80004fb8050102030405060708
+      RECEIVER_NODE: receiver-a
+    volumes:
+      - trap-retry-queue:/var/spool/snmp-trap-demo
+      - receiver-a-usm:/var/lib/snmp
+      - ./trap-receiver/mibs:/opt/snmp/mibs:ro
+
+  trap-receiver-b:
+    <<: *trap-receiver
+    environment:
+      TRAP_API_URL: http://gateway:8080/api/traps
+      SNMPV3_SECURITY_NAME: trap-ingest
+      SNMP_TRAP_ENGINE_IDS: 0x80004fb8050102030405060708
+      RECEIVER_NODE: receiver-b
+    volumes:
+      - trap-retry-queue:/var/spool/snmp-trap-demo
+      - receiver-b-usm:/var/lib/snmp
+      - ./trap-receiver/mibs:/opt/snmp/mibs:ro
+
+  gateway:
+    image: nginx:1.29-alpine
+    user: "101:101"
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    tmpfs:
+      - /var/cache/nginx:uid=101,gid=101,mode=0750
+      - /var/run:uid=101,gid=101,mode=0750
+      - /tmp:uid=101,gid=101,mode=0750
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/nginx.conf:ro
     ports:
       - "8080:8080"
+      - "162:162/udp"
     depends_on:
-      oracle-db:
+      monitoring-app-a:
         condition: service_healthy
+      monitoring-app-b:
+        condition: service_healthy
+      trap-receiver-a:
+        condition: service_started
+      trap-receiver-b:
+        condition: service_started
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/traps"]
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/gateway-health"]
       interval: 10s
       timeout: 5s
       retries: 12
 
-  snmptrapd:
-    build: ./trap-receiver
-    ports:
-      - "162:162/udp"
-    depends_on:
-      monitoring-app:
-        condition: service_healthy
-
   iot-simulator:
     build: ./iot-simulator
+    image: snmp-trap-platform-iot-simulator:local
     profiles: ["tools"]
     environment:
-      # 送信先は同じ Compose ネットワーク上の snmptrapd とする。
-      SNMP_HOST: snmptrapd
+      SNMP_HOST: gateway
       SNMP_PORT: "162"
-      SNMP_COMMUNITY: public
+      SNMP_VERSION: "3"
+      SNMP_NOTIFICATION_TYPE: inform
+      SNMPV3_SECURITY_NAME: trap-ingest
+      SNMPV3_ENGINE_ID: 0x80004fb8050102030405060708
+    secrets:
+      - snmpv3_auth_passphrase
+      - snmpv3_priv_passphrase
     depends_on:
-      - snmptrapd
+      gateway:
+        condition: service_healthy
+
+secrets:
+  oracle_password:
+    file: ./runtime-secrets/oracle_password
+  oracle_app_password:
+    file: ./runtime-secrets/oracle_app_password
+  trap_api_token:
+    file: ./runtime-secrets/trap_api_token
+  web_viewer_password:
+    file: ./runtime-secrets/web_viewer_password
+  snmpv3_auth_passphrase:
+    file: ./runtime-secrets/snmpv3_auth_passphrase
+  snmpv3_priv_passphrase:
+    file: ./runtime-secrets/snmpv3_priv_passphrase
 
 volumes:
   oracle-data:
-
+  receiver-a-usm:
+  receiver-b-usm:
+  trap-retry-queue:

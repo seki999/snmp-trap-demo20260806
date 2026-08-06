@@ -1,9 +1,12 @@
 #!/bin/sh
 set -u
 
-API_URL="${TRAP_API_URL:-http://monitoring-app:8080/api/traps}"
+API_URL="${TRAP_API_URL:-http://gateway:8080/api/traps}"
 TRAP_DICTIONARY="${TRAP_DICTIONARY:-/etc/snmp-trap-demo/dictionary/trap-definitions.tsv}"
 VARBIND_DICTIONARY="${VARBIND_DICTIONARY:-/etc/snmp-trap-demo/dictionary/varbind-definitions.tsv}"
+TOKEN_FILE="${TRAP_API_TOKEN_FILE:-/run/secrets/trap_api_token}"
+QUEUE_DIRECTORY="${TRAP_QUEUE_DIRECTORY:-/var/spool/snmp-trap-demo/queue}"
+receiver_node="${RECEIVER_NODE:-unknown}"
 trap_oid=""
 device_id=""
 device_name=""
@@ -12,6 +15,7 @@ severity=""
 temperature=""
 message=""
 event_time=""
+event_id=""
 
 fail() {
   echo "$*" >&2
@@ -20,11 +24,11 @@ fail() {
 
 [ -r "$TRAP_DICTIONARY" ] || fail "Trap名変換失敗: 辞書を読み込めません: $TRAP_DICTIONARY"
 [ -r "$VARBIND_DICTIONARY" ] || fail "VB変換失敗: 辞書を読み込めません: $VARBIND_DICTIONARY"
+[ -r "$TOKEN_FILE" ] || fail "API認証失敗: Token Secret を読み込めません: $TOKEN_FILE"
 
-# snmptrapd は先頭2行に受信元、その後に Variable Binding を渡す。
 IFS= read -r source_host || source_host="unknown"
 IFS= read -r source_address || source_address="unknown"
-echo "Trap の受信: 受信元=${source_host} (${source_address})"
+echo "Trap の受信: node=${receiver_node}, 受信元=${source_host} (${source_address})"
 
 while IFS= read -r line; do
   oid=${line%% *}
@@ -38,7 +42,6 @@ while IFS= read -r line; do
     continue
   fi
 
-  # VB 辞書に登録された OID だけを受理し、jsonField を内部変数へ対応付ける。
   json_field=""
   value_type=""
   max_length=""
@@ -61,9 +64,12 @@ while IFS= read -r line; do
         || fail "VB変換失敗: ${json_field} は数値ではありません: $value"
       ;;
     datetime)
-      # Debian の awk を含む POSIX 実装で動くよう、区間量指定子を使用しない。
       echo "$value" | awk '/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]/ { ok=1 } END { exit !ok }' \
         || fail "VB変換失敗: ${json_field} は ISO-8601 日時ではありません: $value"
+      ;;
+    uuid)
+      echo "$value" | awk '/^[0-9a-fA-F][0-9a-fA-F]*-[0-9a-fA-F-]*$/ && length($0) == 36 { ok=1 } END { exit !ok }' \
+        || fail "VB変換失敗: ${json_field} は UUID ではありません: $value"
       ;;
   esac
 
@@ -75,6 +81,7 @@ while IFS= read -r line; do
     temperature) temperature=$value ;;
     message) message=$value ;;
     eventTime) event_time=$value ;;
+    eventId) event_id=$value ;;
     *) fail "VB変換失敗: 未実装の JSON 項目です: $json_field" ;;
   esac
 done
@@ -91,11 +98,8 @@ while IFS='|' read -r dictionary_oid dictionary_name dictionary_event_type dicti
     break
   fi
 done < "$TRAP_DICTIONARY"
-[ -n "$trap_name" ] \
-  || fail "Trap名変換失敗: 未登録の通知 OID=${trap_oid:-未設定}"
-echo "Trap名変換: OID=${trap_oid}, trapName=${trap_name}"
+[ -n "$trap_name" ] || fail "Trap名変換失敗: 未登録の通知 OID=${trap_oid:-未設定}"
 
-# required 列を実際の必須判定に使用し、辞書変更と入力検証を一致させる。
 while IFS='|' read -r dictionary_oid symbol dictionary_json_field required value_type max_length; do
   case "$dictionary_oid" in ''|'#'*) continue ;; esac
   [ "$required" = "true" ] || continue
@@ -107,10 +111,10 @@ while IFS='|' read -r dictionary_oid symbol dictionary_json_field required value
     temperature) current_value=$temperature ;;
     message) current_value=$message ;;
     eventTime) current_value=$event_time ;;
+    eventId) current_value=$event_id ;;
     *) fail "VB変換失敗: 未実装の JSON 項目です: $dictionary_json_field" ;;
   esac
-  [ -n "$current_value" ] \
-    || fail "Trap の解析失敗: 必須 VB が不足しています: ${dictionary_json_field} (${dictionary_oid})"
+  [ -n "$current_value" ] || fail "Trap の解析失敗: 必須 VB が不足しています: ${dictionary_json_field} (${dictionary_oid})"
 done < "$VARBIND_DICTIONARY"
 
 [ "$event_type" = "$expected_event_type" ] \
@@ -118,12 +122,29 @@ done < "$VARBIND_DICTIONARY"
 [ "$severity" = "$expected_severity" ] \
   || fail "Trap の整合性エラー: trapName=${trap_name}, severity=${severity}, expected=${expected_severity}"
 
-# シミュレーターの固定文言のみを扱う構成なので、外部 JSON ライブラリは使用しない。
-json=$(printf '{"trapOid":"%s","trapName":"%s","deviceId":"%s","deviceName":"%s","eventType":"%s","severity":"%s","temperature":%s,"message":"%s","eventTime":"%s"}' \
-  "$trap_oid" "$trap_name" "$device_id" "$device_name" "$event_type" "$severity" "$temperature" "$message" "$event_time")
+# jq で外部入力を安全にエスケープし、文字列連結による JSON 破損を防止する。
+json=$(jq -cn \
+  --arg eventId "$event_id" --arg receiverNode "$receiver_node" \
+  --arg trapOid "$trap_oid" --arg trapName "$trap_name" \
+  --arg deviceId "$device_id" --arg deviceName "$device_name" \
+  --arg eventType "$event_type" --arg severity "$severity" \
+  --argjson temperature "$temperature" --arg message "$message" --arg eventTime "$event_time" \
+  '{eventId:$eventId,receiverNode:$receiverNode,trapOid:$trapOid,trapName:$trapName,deviceId:$deviceId,deviceName:$deviceName,eventType:$eventType,severity:$severity,temperature:$temperature,message:$message,eventTime:$eventTime}')
 
-if curl --fail --silent --show-error -H 'Content-Type: application/json' -d "$json" "$API_URL" >/dev/null; then
-  echo "Spring Boot への転送成功: trapName=${trap_name}, eventType=${event_type}"
-else
-  fail "Spring Boot への転送失敗: ${API_URL}"
+api_token=$(cat "$TOKEN_FILE")
+if curl --fail --silent --show-error --connect-timeout 3 --max-time 10 \
+    -H 'Content-Type: application/json' -H "Authorization: Bearer ${api_token}" \
+    --data-binary "$json" "$API_URL" >/dev/null; then
+  echo "Spring Boot への転送成功: eventId=${event_id}, trapName=${trap_name}, node=${receiver_node}"
+  exit 0
 fi
+
+# API 障害時は共有 Volume へ原子的に保存し、別プロセスが継続再送する。
+umask 077
+mkdir -p "$QUEUE_DIRECTORY"
+temporary_file="$QUEUE_DIRECTORY/.${event_id}.$$"
+queue_file="$QUEUE_DIRECTORY/${event_id}.json"
+printf '%s' "$json" > "$temporary_file" || fail "再送キュー保存失敗: eventId=${event_id}"
+mv "$temporary_file" "$queue_file" || fail "再送キュー確定失敗: eventId=${event_id}"
+echo "Spring Boot 転送を永続キューへ退避: eventId=${event_id}, file=${queue_file}" >&2
+exit 0

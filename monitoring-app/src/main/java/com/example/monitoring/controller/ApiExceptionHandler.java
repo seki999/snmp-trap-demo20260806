@@ -5,6 +5,7 @@ import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -31,5 +32,11 @@ public class ApiExceptionHandler {
         log.error("Trap のデータベースエラー", exception);
         return Map.of("error", "データベースへの保存に失敗しました");
     }
-}
 
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    @ResponseStatus(HttpStatus.OK)
+    public Map<String, String> duplicateEvent(DataIntegrityViolationException exception) {
+        log.info("同時受信した重複 Trap を一意制約で破棄しました");
+        return Map.of("result", "duplicate-ignored");
+    }
+}
