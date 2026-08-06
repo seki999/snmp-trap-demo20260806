@@ -9,9 +9,19 @@
     h1 { margin-bottom: .25rem; }
     .note { color: #6b7280; margin-top: 0; }
     .table-wrap { overflow-x: auto; }
-    table { border-collapse: collapse; table-layout: fixed; width: 100%; }
+    table { border-collapse: collapse; table-layout: fixed; width: 1800px; }
     th, td { border: 1px solid #d1d5db; padding: .45rem; text-align: left; font-size: .88rem; }
     th, td { overflow-wrap: anywhere; }
+    th:nth-child(1) { width: 45px; }
+    th:nth-child(2) { width: 205px; }
+    th:nth-child(3) { width: 150px; }
+    th:nth-child(4) { width: 105px; }
+    th:nth-child(5) { width: 170px; }
+    th:nth-child(6) { width: 165px; }
+    th:nth-child(7) { width: 90px; }
+    th:nth-child(8) { width: 105px; }
+    th:nth-child(9) { width: 230px; }
+    th:nth-child(10), th:nth-child(11) { width: 180px; }
     th { background: #eef2ff; }
     tbody tr:nth-child(even) { background: #f9fafb; }
     .empty { text-align: center; color: #6b7280; }
@@ -22,11 +32,12 @@
   <p class="note">受信日時の新しい順に表示します。</p>
   <div class="table-wrap">
     <table>
-      <thead><tr><th>ID</th><th>Device ID</th><th>Device Name</th><th>Event Type</th><th>Severity</th><th>Temperature</th><th>Message</th><th>Event Time</th><th>Received Time</th></tr></thead>
+      <thead><tr><th>ID</th><th>Trap OID</th><th>Trap Name</th><th>Device ID</th><th>Device Name</th><th>Event Type</th><th>Severity</th><th>Temperature</th><th>Message</th><th>Event Time</th><th>Received Time</th></tr></thead>
       <tbody>
-        <tr th:if="${#lists.isEmpty(traps)}"><td class="empty" colspan="9">Trap はまだありません。</td></tr>
+        <tr th:if="${#lists.isEmpty(traps)}"><td class="empty" colspan="11">Trap はまだありません。</td></tr>
         <tr th:each="trap : ${traps}">
-          <td th:text="${trap.id}"></td><td th:text="${trap.deviceId}"></td><td th:text="${trap.deviceName}"></td>
+          <td th:text="${trap.id}"></td><td th:text="${trap.trapOid}"></td><td th:text="${trap.trapName}"></td>
+          <td th:text="${trap.deviceId}"></td><td th:text="${trap.deviceName}"></td>
           <td th:text="${trap.eventType}"></td><td th:text="${trap.severity}"></td><td th:text="${trap.temperature}"></td>
           <td th:text="${trap.message}"></td><td th:text="${trap.eventTime}"></td><td th:text="${trap.receivedTime}"></td>
         </tr>

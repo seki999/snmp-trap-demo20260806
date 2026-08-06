@@ -17,6 +17,10 @@ public class TrapEvent {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Column(name = "TRAP_OID", nullable = false, length = 128)
+    private String trapOid;
+    @Column(name = "TRAP_NAME", nullable = false, length = 128)
+    private String trapName;
     @Column(name = "DEVICE_ID", nullable = false, length = 64)
     private String deviceId;
     @Column(name = "DEVICE_NAME", nullable = false, length = 128)
@@ -38,8 +42,10 @@ public class TrapEvent {
         // JPA が Entity を復元するために使用する。
     }
 
-    public TrapEvent(String deviceId, String deviceName, String eventType, String severity,
+    public TrapEvent(String trapOid, String trapName, String deviceId, String deviceName, String eventType, String severity,
             Double temperature, String message, LocalDateTime eventTime, LocalDateTime receivedTime) {
+        this.trapOid = trapOid;
+        this.trapName = trapName;
         this.deviceId = deviceId;
         this.deviceName = deviceName;
         this.eventType = eventType;
@@ -51,6 +57,8 @@ public class TrapEvent {
     }
 
     public Long getId() { return id; }
+    public String getTrapOid() { return trapOid; }
+    public String getTrapName() { return trapName; }
     public String getDeviceId() { return deviceId; }
     public String getDeviceName() { return deviceName; }
     public String getEventType() { return eventType; }
@@ -60,4 +68,3 @@ public class TrapEvent {
     public LocalDateTime getEventTime() { return eventTime; }
     public LocalDateTime getReceivedTime() { return receivedTime; }
 }
-

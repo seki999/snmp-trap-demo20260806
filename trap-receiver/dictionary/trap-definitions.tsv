@@ -1,0 +1,5 @@
+# notificationOid|trapName|eventType|severity
+# 通知 OID を業務上の Trap 名・イベント種別・重大度へ変換する辞書。
+1.3.6.1.4.1.99999.0.1|normalTrap|NORMAL|INFO
+1.3.6.1.4.1.99999.0.2|temperatureHighTrap|TEMPERATURE_HIGH|WARNING
+1.3.6.1.4.1.99999.0.3|deviceErrorTrap|DEVICE_ERROR|CRITICAL

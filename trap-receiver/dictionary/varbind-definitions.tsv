@@ -1,0 +1,9 @@
+# oid|symbol|jsonField|required|valueType|maxLength
+# Variable Binding の数値 OID、MIB シンボル、JSON 項目および入力制約を一元管理する辞書。
+1.3.6.1.4.1.99999.1.1|deviceId|deviceId|true|string|64
+1.3.6.1.4.1.99999.1.2|deviceName|deviceName|true|string|128
+1.3.6.1.4.1.99999.1.3|eventType|eventType|true|string|64
+1.3.6.1.4.1.99999.1.4|severity|severity|true|string|32
+1.3.6.1.4.1.99999.1.5|temperature|temperature|true|number|32
+1.3.6.1.4.1.99999.1.6|eventMessage|message|true|string|512
+1.3.6.1.4.1.99999.1.7|eventTime|eventTime|true|datetime|64

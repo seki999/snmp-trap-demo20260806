@@ -24,10 +24,11 @@ public class TrapService {
 
     @Transactional
     public TrapEvent save(TrapEventRequest request) {
-        TrapEvent event = new TrapEvent(request.deviceId(), request.deviceName(), request.eventType(),
+        TrapEvent event = new TrapEvent(request.trapOid(), request.trapName(), request.deviceId(), request.deviceName(), request.eventType(),
                 request.severity(), request.temperature(), request.message(), request.eventTime(), LocalDateTime.now());
         TrapEvent saved = repository.save(event);
-        log.info("Trap の保存成功: deviceId={}, eventType={}", request.deviceId(), request.eventType());
+        log.info("Trap の保存成功: trapName={}, deviceId={}, eventType={}",
+                request.trapName(), request.deviceId(), request.eventType());
         return saved;
     }
 
@@ -36,4 +37,3 @@ public class TrapService {
         return repository.findAllByOrderByReceivedTimeDesc();
     }
 }
-

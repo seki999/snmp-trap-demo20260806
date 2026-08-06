@@ -21,13 +21,14 @@ class TrapServiceTest {
         TrapEventRepository repository = mock(TrapEventRepository.class);
         when(repository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
         TrapService service = new TrapService(repository);
-        TrapEventRequest request = new TrapEventRequest("iot-001", "Sensor", "NORMAL", "INFO", 24.5,
+        TrapEventRequest request = new TrapEventRequest("1.3.6.1.4.1.99999.0.1", "normalTrap",
+                "iot-001", "Sensor", "NORMAL", "INFO", 24.5,
                 "ok", LocalDateTime.of(2026, 8, 6, 13, 0));
 
         TrapEvent saved = service.save(request);
 
         assertEquals("NORMAL", saved.getEventType());
+        assertEquals("normalTrap", saved.getTrapName());
         verify(repository).save(any(TrapEvent.class));
     }
 }
-

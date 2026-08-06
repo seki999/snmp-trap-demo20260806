@@ -18,15 +18,15 @@ flowchart LR
 
 ### 1. NORMAL Trap
 
-![NORMAL Trap の保存・表示結果](docs/images/01-normal-trap.jpg)
+![NORMAL Trap の保存・表示結果](docs/images/01-normal-trap.png)
 
 ### 2. TEMPERATURE_HIGH Trap
 
-![TEMPERATURE_HIGH Trap の保存・表示結果](docs/images/02-temperature-high-trap.jpg)
+![TEMPERATURE_HIGH Trap の保存・表示結果](docs/images/02-temperature-high-trap.png)
 
 ### 3. DEVICE_ERROR Trap
 
-![DEVICE_ERROR Trap の保存・表示結果](docs/images/03-device-error-trap.jpg)
+![DEVICE_ERROR Trap の保存・表示結果](docs/images/03-device-error-trap.png)
 
 ## 前提条件
 
@@ -56,9 +56,16 @@ docker compose run --rm iot-simulator device-error
 
 送信先は `SNMP_HOST`、`SNMP_PORT`、`SNMP_COMMUNITY` で変更できます。Compose の初期値は `snmptrapd`、`162`、`public` です。
 
-## MIB 辞書と Trap 名変換
+## MIB・変換辞書と Trap 名変換
 
 [SNMP-TRAP-DEMO-MIB.txt](trap-receiver/mibs/SNMP-TRAP-DEMO-MIB.txt) をコンテナ内の `/usr/share/snmp/mibs` に配置し、通知 OID と Trap 名を管理します。
+
+実行時の変換規則は次の2ファイルに分離しています。
+
+- [trap-definitions.tsv](trap-receiver/dictionary/trap-definitions.tsv): 通知 OID → Trap 名、`eventType`、`severity`
+- [varbind-definitions.tsv](trap-receiver/dictionary/varbind-definitions.tsv): VB OID → MIB シンボル、JSON 項目、必須・型・最大長
+
+イメージ作成時に [validate-dictionary.sh](trap-receiver/scripts/validate-dictionary.sh) が形式、重複および全項目の MIB/OID 整合性を検証します。変換後の `trapOid` と `trapName` は JSON、Oracle、一覧画面まで保持されます。
 
 | イベント | 通知 OID | Trap 名 |
 |---|---|---|
@@ -74,7 +81,7 @@ docker compose run --rm --no-deps --entrypoint snmptranslate snmptrapd \
   -On SNMP-TRAP-DEMO-MIB::deviceErrorTrap
 ```
 
-辞書管理方式、MIB 配置、VB 変換、未知 OID および不整合時の処理は [詳細設計書](docs/詳細設計書.md#8-辞書管理方式) に記載しています。
+辞書管理方式、MIB 配置、VB 変換、未知 OID および不整合時の処理は [Net-SNMP 辞書・変換設計書](docs/Net-SNMP辞書・変換設計書.md) と [詳細設計書](docs/詳細設計書.md#8-辞書管理方式) に記載しています。
 
 ## ログ確認
 
@@ -105,16 +112,16 @@ snmp-trap-demo/
 ├── README.md
 ├── docs/                  日本語設計書・手順書
 ├── iot-simulator/         SNMP4J 送信コンソール
-├── trap-receiver/         snmptrapd、MIB 辞書、JSON 転送スクリプト
+├── trap-receiver/         snmptrapd、MIB、Trap/VB辞書、検証・JSON転送スクリプト
 └── monitoring-app/        REST API・JPA・Thymeleaf
 ```
 
-詳細は [基本設計書](docs/基本設計書.md)、[詳細設計書](docs/詳細設計書.md)、[環境構築手順書](docs/環境構築手順書.md)、[操作手順書](docs/操作手順書.md)、[テスト仕様書](docs/テスト仕様書.md) を参照してください。
+詳細は [基本設計書](docs/基本設計書.md)、[詳細設計書](docs/詳細設計書.md)、[Net-SNMP 辞書・変換設計書](docs/Net-SNMP辞書・変換設計書.md)、[環境構築手順書](docs/環境構築手順書.md)、[操作手順書](docs/操作手順書.md)、[テスト仕様書](docs/テスト仕様書.md) を参照してください。
 
 ## 制約事項
 
 - SNMP v2c のデモであり、Community `public` は暗号化も強い認証も提供しません。
 - 資格情報はローカルデモ専用の固定値です。本番では Docker Secrets 等へ置き換えてください。
-- プロジェクト固有の自己完結型シンボル OID 辞書1ファイルをイメージ内で版管理します。完全な SMIv2 標準 MIB 依存、外部 MIB 配布基盤、動的差し替え、複数ベンダー MIB の依存解決は対象外です。
+- プロジェクト固有の自己完結型 MIB と Trap/VB 変換辞書をイメージ内で版管理します。完全な SMIv2 標準 MIB 依存、外部 MIB 配布基盤、動的差し替え、複数ベンダー MIB の依存解決は対象外です。
 - SNMPv3、Inform、認証・認可、再送キュー、複数ノード構成は対象外です。
 - Trap は UDP のため、Simulator の「送信成功」は受信・保存の保証ではありません。各コンテナのログと画面で確認します。

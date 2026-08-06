@@ -24,7 +24,8 @@ class TrapFlowIntegrationTest {
     @Test
     void storesPostAndRendersTrap() throws Exception {
         String json = """
-                {"deviceId":"iot-001","deviceName":"Temperature Sensor",
+                {"trapOid":"1.3.6.1.4.1.99999.0.2","trapName":"temperatureHighTrap",
+                 "deviceId":"iot-001","deviceName":"Temperature Sensor",
                  "eventType":"TEMPERATURE_HIGH","severity":"WARNING","temperature":85.5,
                  "message":"Temperature exceeded threshold","eventTime":"2026-08-06T13:00:00"}
                 """;
@@ -33,6 +34,7 @@ class TrapFlowIntegrationTest {
                 .andExpect(status().isCreated());
         mockMvc.perform(get("/traps"))
                 .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("temperatureHighTrap")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("TEMPERATURE_HIGH")));
     }
 
@@ -43,4 +45,3 @@ class TrapFlowIntegrationTest {
                 .andExpect(status().isBadRequest());
     }
 }
-
